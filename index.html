@@ -159,8 +159,46 @@ function loadData(){try{return {...structuredClone(defaults),...JSON.parse(local
 function persist(){localStorage.setItem(KEY,JSON.stringify(data));refresh();toast(currentUser?'Saved':'Saved locally');if(currentUser){syncQueue=syncQueue.then(syncCloud).catch(e=>{console.error(e);toast('Cloud sync failed — local copy kept')})}}
 async function syncCloud(){if(!currentUser)return;const payload={user_id:currentUser.id,section:'dashboard',record_type:'app_state',title:'Eveline 2027 Life Dashboard',data:{state:data},record_date:today(),updated_at:new Date().toISOString()};const {data:found,error:readErr}=await sb.from('life_records').select('id').eq('user_id',currentUser.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();if(readErr)throw readErr;const q=found?.id?sb.from('life_records').update(payload).eq('id',found.id):sb.from('life_records').insert(payload);const {error}=await q;if(error)throw error}
 async function signOut(){await sb.auth.signOut();currentUser=null;document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}
-async function authenticate(){const gate=document.getElementById('authGate');const form=document.getElementById('authForm');const error=document.getElementById('authError');form.addEventListener('submit',async e=>{e.preventDefault();error.textContent='';const {data:res,error:err}=await sb.auth.signInWithPassword({email:document.getElementById('authEmail').value.trim(),password:document.getElementById('authPassword').value});if(err){error.textContent=err.message;return}await enterApp(res.user)});document.getElementById('signUpBtn').onclick=async()=>{error.textContent='';const {data:res,error:err}=await sb.auth.signUp({email:document.getElementById('authEmail').value.trim(),password:document.getElementById('authPassword').value,options:{emailRedirectTo:location.origin}});error.textContent=err?err.message:(res.session?'Account created.':'Account created. Check your email if confirmation is enabled, then sign in.')}}
-async function enterApp(u){currentUser=u;document.getElementById('authGate').style.display='none';document.querySelector('.app').style.display='grid';document.querySelector('.mobilebar').style.display='flex';const {data:row,error}=await sb.from('life_records').select('data').eq('user_id',u.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();if(error){toast('Could not load cloud data; local copy shown');}else if(row?.data?.state){data={...structuredClone(defaults),...row.data.state};localStorage.setItem(KEY,JSON.stringify(data))}refresh();await loadVisionBoards();}
+let appOpening=false;
+async function authenticate(){
+ const form=document.getElementById('authForm'),error=document.getElementById('authError'),submit=document.getElementById('signInBtn');
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(submit.disabled)return;
+  error.textContent='';submit.disabled=true;submit.textContent='Signing in…';
+  try{
+   const {data:res,error:err}=await sb.auth.signInWithPassword({email:document.getElementById('authEmail').value.trim(),password:document.getElementById('authPassword').value});
+   if(err)throw err;
+   if(!res?.user||!res?.session)throw new Error('Sign-in did not return an active session. Please try again.');
+   await enterApp(res.user);
+  }catch(err){console.error('Sign-in failed:',err);error.textContent=err?.message||'Sign-in could not be completed. Please try again.';}
+  finally{submit.disabled=false;submit.textContent='Sign in';}
+ });
+ document.getElementById('signUpBtn').onclick=async()=>{
+  const button=document.getElementById('signUpBtn');error.textContent='';button.disabled=true;
+  try{const {data:res,error:err}=await sb.auth.signUp({email:document.getElementById('authEmail').value.trim(),password:document.getElementById('authPassword').value,options:{emailRedirectTo:location.origin}});if(err)throw err;error.textContent=res.session?'Account created.':'Account created. Check your email if confirmation is enabled, then sign in.';}
+  catch(err){error.textContent=err?.message||'Account creation failed. Please try again.';}
+  finally{button.disabled=false;}
+ };
+}
+async function enterApp(u){
+ if(!u)return;
+ if(appOpening&&currentUser?.id===u.id)return;
+ if(currentUser?.id===u.id&&document.getElementById('authGate').style.display==='none')return;
+ appOpening=true;currentUser=u;
+ const gate=document.getElementById('authGate'),app=document.querySelector('.app'),mobile=document.querySelector('.mobilebar'),error=document.getElementById('authError');
+ try{
+  const {data:row,error:readError}=await sb.from('life_records').select('data').eq('user_id',u.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();
+  if(readError)throw readError;
+  if(row?.data?.state){data={...structuredClone(defaults),...row.data.state};localStorage.setItem(KEY,JSON.stringify(data));}
+  refresh();
+  gate.style.display='none';app.style.display='grid';mobile.style.display='flex';
+  try{await loadVisionBoards();}catch(loadError){console.error('Vision boards could not load:',loadError);toast('Dashboard opened; vision boards could not be refreshed');}
+ }catch(err){
+  console.error('Dashboard opening failed:',err);currentUser=null;
+  gate.style.display='grid';app.style.display='none';mobile.style.display='none';
+  error.textContent='You signed in, but the dashboard could not finish loading: '+(err?.message||'Please try again.');
+ }finally{appOpening=false;}
+}
 
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1700)}
 function money(n){return 'TZS '+Number(n||0).toLocaleString('en-US')}
@@ -307,6 +345,6 @@ document.getElementById('dailyDate').addEventListener('change',loadDaily);
 if(data.funding){document.getElementById('fundAmount').value=data.funding.amount||'';document.getElementById('fundDate').value=data.funding.date||'';document.getElementById('fundType').value=data.funding.type||'';document.getElementById('fundNotes').value=data.funding.notes||''}
 if(data.faith){document.getElementById('bibleReading').value=data.faith.reading||'';document.getElementById('faithReflection').value=data.faith.reflection||''}
 if(data.wellness){document.getElementById('wakeTarget').value=data.wellness.wake||'07:30';document.getElementById('sleepTarget').value=data.wellness.sleep||'22:00';document.getElementById('actualSleep').value=data.wellness.actual||'';document.getElementById('rested').value=data.wellness.rested||'';document.getElementById('foodNotes').value=data.wellness.food||'';document.getElementById('waterNotes').value=data.wellness.water||''}
-document.getElementById('homeNotes').value=(data.home||{}).notes||'';document.getElementById('yearEnd').value=data.yearEnd||'';loadDaily();refresh();authenticate();sb.auth.getSession().then(({data:{session}})=>{if(session)enterApp(session.user)});sb.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'){currentUser=null;document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}});
+document.getElementById('homeNotes').value=(data.home||{}).notes||'';document.getElementById('yearEnd').value=data.yearEnd||'';loadDaily();refresh();authenticate();sb.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_IN'&&session?.user)enterApp(session.user);if(event==='SIGNED_OUT'){currentUser=null;appOpening=false;document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}});sb.auth.getSession().then(({data:{session},error})=>{if(error)throw error;if(session?.user)enterApp(session.user)}).catch(err=>{console.error('Session restore failed:',err);document.getElementById('authError').textContent='Could not restore your saved session. Please sign in again.';});
 </script>
 </body></html>
