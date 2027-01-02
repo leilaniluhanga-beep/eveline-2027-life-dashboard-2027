@@ -146,19 +146,20 @@ main{padding:26px 32px 60px;max-width:1500px;width:100%;margin:auto}.top{display
 <section class="page" id="page-settings"><div class="section-head"><div><h2>Backup & settings</h2><div class="hint">Your entries are saved in this browser on this device. Export backups regularly.</div></div></div><div class="grid">
 <div class="card span6"><h2>Data backup</h2><p class="small muted">Export creates a JSON backup of your dashboard entries. Keep it somewhere safe. Import a previous backup to restore it.</p><div class="footer-actions"><button class="btn" onclick="exportData()">Export backup</button><label class="btn secondary" for="importFile">Import backup</label><input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importData(event)"></div><div class="divider"></div><button class="btn ghost" onclick="window.print()">Print current dashboard</button></div>
 <div class="card span6"><h2>Important starting assumptions</h2><div class="list"><div class="item"><span>Starting personal cash balance</span><b>TZS 0</b></div><div class="item"><span>Annual savings goal</span><b>TZS 5,000,000</b></div><div class="item"><span>Loan payment</span><b>TZS 260,000 weekly</b></div><div class="item"><span>Payments already made</span><b>4 of 12</b></div><div class="item"><span>Rent share</span><b>50%</b></div><div class="item"><span>Wake / sleep targets</span><b>07:30 / 22:00</b></div></div></div>
-<div class="card span12"><h2>Storage note</h2><div class="notice">This is a standalone dashboard. It saves automatically in the browser's local storage on the device where you use it. It does not automatically sync to another phone or computer. Use Export backup before clearing browser data or changing devices.</div><div class="footer-actions"><button class="btn danger" onclick="resetData()">Reset all dashboard data</button></div></div>
+<div class="card span12"><h2>Storage note</h2><div class="notice">Your dashboard saves on this device and synchronises your signed-in records to your private account when cloud access is available. Keep a JSON backup as an extra safeguard before clearing browser data or changing devices. Vision-board images are stored separately in private cloud storage.</div><div class="footer-actions"><button class="btn danger" onclick="resetData()">Reset all dashboard data</button></div></div>
 </div></section>
 </main></div>
 <div class="toast" id="toast"></div>
 <script>
 const KEY='lifeDashboard2027_v1';
 const defaults={weights:[],envelopes:[],stock:[],goals:[],wss:[],wssItems:[],journals:[],reminders:[],habitDaily:[],habitWeekly:[],finances:[],savings:[],loan:[true,true,true,true,false,false,false,false,false,false,false,false],business:[],orders:[],funding:{},books:[],verses:[],prayers:[],answered:[],movements:[],family:[],childNeeds:[],homeItems:[],experiences:[],daily:{},faith:{},wellness:{},home:{},reviews:[],quarters:[],yearEnd:'',bingo:{}};
-let data=loadData();
+let data=structuredClone(defaults);
 const SUPABASE_URL='https://yapodokjmsqevporftuq.supabase.co';const SUPABASE_KEY='sb_publishable_kGKoAFK-gm5bjFVLZdVooA_COrd3YBx';const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);let currentUser=null,syncQueue=Promise.resolve();
-function loadData(){try{return {...structuredClone(defaults),...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){return structuredClone(defaults)}}
-function persist(){localStorage.setItem(KEY,JSON.stringify(data));refresh();toast(currentUser?'Saved':'Saved locally');if(currentUser){syncQueue=syncQueue.then(syncCloud).catch(e=>{console.error(e);toast('Cloud sync failed — local copy kept')})}}
+function accountKey(userId){return KEY+'_account_'+String(userId)}
+function loadData(key=KEY){try{const parsed=JSON.parse(localStorage.getItem(key)||'{}');return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?{...structuredClone(defaults),...parsed}:structuredClone(defaults)}catch(e){return structuredClone(defaults)}}
+function persist(){const key=currentUser?accountKey(currentUser.id):KEY;try{localStorage.setItem(key,JSON.stringify(data))}catch(e){console.error('Local save failed:',e);toast('Could not save on this device — check available storage');return}refresh();toast(currentUser?'Saved on this device':'Saved locally');if(currentUser){syncQueue=syncQueue.then(syncCloud).catch(e=>{console.error(e);toast('Cloud sync failed — this device copy is safe')})}}
 async function syncCloud(){if(!currentUser)return;const payload={user_id:currentUser.id,section:'dashboard',record_type:'app_state',title:'Eveline 2027 Life Dashboard',data:{state:data},record_date:today(),updated_at:new Date().toISOString()};const {data:found,error:readErr}=await sb.from('life_records').select('id').eq('user_id',currentUser.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();if(readErr)throw readErr;const q=found?.id?sb.from('life_records').update(payload).eq('id',found.id):sb.from('life_records').insert(payload);const {error}=await q;if(error)throw error}
-async function signOut(){await sb.auth.signOut();currentUser=null;document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}
+async function signOut(){try{await syncQueue;await syncCloud()}catch(e){console.error('Final cloud sync before sign-out failed:',e);toast('Cloud sync is not complete. Your device copy is kept.')}await sb.auth.signOut();currentUser=null;data=structuredClone(defaults);document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}
 let appOpening=false;
 async function authenticate(){
  const form=document.getElementById('authForm'),error=document.getElementById('authError'),submit=document.getElementById('signInBtn');
@@ -189,8 +190,11 @@ async function enterApp(u){
  try{
   const {data:row,error:readError}=await sb.from('life_records').select('data').eq('user_id',u.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();
   if(readError)throw readError;
-  if(row?.data?.state){data={...structuredClone(defaults),...row.data.state};localStorage.setItem(KEY,JSON.stringify(data));}
+  if(row?.data?.state&&typeof row.data.state==='object'){data={...structuredClone(defaults),...row.data.state};}
+  else{data=loadData(accountKey(u.id));}
+  localStorage.setItem(accountKey(u.id),JSON.stringify(data));
   refresh();
+  hydrateDashboardFields();
   gate.style.display='none';app.style.display='grid';mobile.style.display='flex';
   try{await loadVisionBoards();}catch(loadError){console.error('Vision boards could not load:',loadError);toast('Dashboard opened; vision boards could not be refreshed');}
  }catch(err){
@@ -198,6 +202,16 @@ async function enterApp(u){
   gate.style.display='grid';app.style.display='none';mobile.style.display='none';
   error.textContent='You signed in, but the dashboard could not finish loading: '+(err?.message||'Please try again.');
  }finally{appOpening=false;}
+}
+
+
+function hydrateDashboardFields(){
+ const set=(id,value)=>{const el=document.getElementById(id);if(el&&value!==undefined&&value!==null)el.value=value};
+ set('fundAmount',data.funding?.amount||'');set('fundDate',data.funding?.date||'');set('fundType',data.funding?.type||'');set('fundNotes',data.funding?.notes||'');
+ set('bibleReading',data.faith?.reading||'');set('faithReflection',data.faith?.reflection||'');
+ set('wakeTarget',data.wellness?.wake||'07:30');set('sleepTarget',data.wellness?.sleep||'22:00');set('actualSleep',data.wellness?.actual||'');set('rested',data.wellness?.rested||'');set('foodNotes',data.wellness?.food||'');set('waterNotes',data.wellness?.water||'');
+ set('homeNotes',data.home?.notes||'');set('yearEnd',data.yearEnd||'');
+ loadDaily();
 }
 
 function toast(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1700)}
@@ -330,7 +344,7 @@ function renderBingo(){
  }).join('');
 }
 function toggleBingo(key,checked){data.bingo=data.bingo||{};const rec=getBingoRecord(key);data.bingo[key]={...rec,done:checked,completedAt:checked?(rec.completedAt||today()):'',reflection:rec.reflection||''};persist()}
-function updateBingoField(key,field,value){data.bingo=data.bingo||{};const rec=getBingoRecord(key);data.bingo[key]={...rec,[field]:value};localStorage.setItem(KEY,JSON.stringify(data));if(currentUser){syncQueue=syncQueue.then(syncCloud).catch(e=>{console.error(e);toast('Cloud sync failed — local copy kept')})}}
+function updateBingoField(key,field,value){data.bingo=data.bingo||{};const rec=getBingoRecord(key);data.bingo[key]={...rec,[field]:value};persist()}
 function printBingoBoards(){
  const body=boards.map(b=>'<section class="board"><h1>'+b.name+'</h1>'+b.groups.map(g=>'<h2>'+g.name+'</h2><div class="print-grid">'+g.items.map(item=>'<div class="print-tile"><span class="print-box"></span>'+item+'</div>').join('')+'</div>').join('')+'</section>').join('');
  const w=window.open('','_blank');if(!w){toast('Allow pop-ups to print the boards');return}
@@ -338,8 +352,8 @@ function printBingoBoards(){
  w.document.close();w.focus();w.print();
 }
 function exportData(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='2027-life-dashboard-backup.json';a.click();URL.revokeObjectURL(a.href)}
-function importData(e){let f=e.target.files[0];if(!f)return;let r=new FileReader();r.onload=()=>{try{data={...structuredClone(defaults),...JSON.parse(r.result)};persist();toast('Backup restored')}catch(err){toast('That backup file could not be read')}};r.readAsText(f)}
-function resetData(){if(confirm('This will permanently clear all dashboard entries saved in this browser. Export a backup first if you want to keep them. Continue?')){data=structuredClone(defaults);persist();location.reload()}}
+function importData(e){let f=e.target.files?.[0];if(!f)return;if(f.size>25*1024*1024){toast('Backup is too large to import');e.target.value='';return}let r=new FileReader();r.onload=()=>{try{const parsed=JSON.parse(r.result);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid backup structure');data={...structuredClone(defaults),...parsed};persist();toast('Backup restored to this account')}catch(err){console.error('Backup import failed:',err);toast('That backup file is invalid or could not be read')}finally{e.target.value=''}};r.onerror=()=>{toast('Could not read that backup file');e.target.value=''};r.readAsText(f)}
+async function resetData(){if(confirm('This will permanently clear all dashboard entries saved for this account. Export a backup first if you want to keep them. Continue?')){data=structuredClone(defaults);persist();try{await syncQueue;if(currentUser)await syncCloud()}catch(e){console.error('Reset cloud sync failed:',e);toast('Reset saved on this device; cloud confirmation failed');return}location.reload()}}
 document.getElementById('lifeVisionFile').addEventListener('change',()=>uploadVisionBoard('life-vision','lifeVisionFile','lifeVisionPreview','lifeVisionStatus'));document.getElementById('prayerVisionFile').addEventListener('change',()=>uploadVisionBoard('prayer-vision','prayerVisionFile','prayerVisionPreview','prayerVisionStatus'));document.getElementById('financialVisionFile').addEventListener('change',()=>uploadVisionBoard('financial-vision','financialVisionFile','financialVisionPreview','financialVisionStatus'));document.getElementById('weightDate').value=today();for(const id of ['wssDate','journalDate','moneyJournalDate','reminderDate']){let el=document.getElementById(id);if(el)el.value=today()}document.getElementById('dailyDate').value=today();document.getElementById('finDate').value=today();document.getElementById('bizDate').value=today();document.getElementById('saveDate').value=today();document.getElementById('orderDate').value=today();
 document.getElementById('dailyChecks').innerHTML=dailyTasks.map((x,i)=>`<label class="check"><input type="checkbox"><span>${x}</span></label>`).join('');
 checkHTML(faithTasks,'faithChecks','faithChecks');checkHTML(wellnessTasks,'wellnessChecks','wellnessChecks');checkHTML(familyTasks,'familyChecks','familyChecks');checkHTML(homeTasks,'homeChecks','homeChecks');
@@ -347,6 +361,6 @@ document.getElementById('dailyDate').addEventListener('change',loadDaily);
 if(data.funding){document.getElementById('fundAmount').value=data.funding.amount||'';document.getElementById('fundDate').value=data.funding.date||'';document.getElementById('fundType').value=data.funding.type||'';document.getElementById('fundNotes').value=data.funding.notes||''}
 if(data.faith){document.getElementById('bibleReading').value=data.faith.reading||'';document.getElementById('faithReflection').value=data.faith.reflection||''}
 if(data.wellness){document.getElementById('wakeTarget').value=data.wellness.wake||'07:30';document.getElementById('sleepTarget').value=data.wellness.sleep||'22:00';document.getElementById('actualSleep').value=data.wellness.actual||'';document.getElementById('rested').value=data.wellness.rested||'';document.getElementById('foodNotes').value=data.wellness.food||'';document.getElementById('waterNotes').value=data.wellness.water||''}
-document.getElementById('homeNotes').value=(data.home||{}).notes||'';document.getElementById('yearEnd').value=data.yearEnd||'';loadDaily();refresh();authenticate();sb.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'){currentUser=null;appOpening=false;document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}});sb.auth.getSession().then(({data:{session},error})=>{if(error)throw error;if(session?.user)enterApp(session.user)}).catch(err=>{console.error('Session restore failed:',err);document.getElementById('authError').textContent='Could not restore your saved session. Please sign in again.';});
+document.getElementById('homeNotes').value=(data.home||{}).notes||'';document.getElementById('yearEnd').value=data.yearEnd||'';loadDaily();refresh();authenticate();sb.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'){currentUser=null;data=structuredClone(defaults);appOpening=false;document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}});sb.auth.getSession().then(({data:{session},error})=>{if(error)throw error;if(session?.user)enterApp(session.user)}).catch(err=>{console.error('Session restore failed:',err);document.getElementById('authError').textContent='Could not restore your saved session. Please sign in again.';});
 </script>
 </body></html>
