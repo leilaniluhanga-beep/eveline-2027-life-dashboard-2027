@@ -211,6 +211,7 @@ function hydrateDashboardFields(){
  set('bibleReading',data.faith?.reading||'');set('faithReflection',data.faith?.reflection||'');
  set('wakeTarget',data.wellness?.wake||'07:30');set('sleepTarget',data.wellness?.sleep||'22:00');set('actualSleep',data.wellness?.actual||'');set('rested',data.wellness?.rested||'');set('foodNotes',data.wellness?.food||'');set('waterNotes',data.wellness?.water||'');
  set('homeNotes',data.home?.notes||'');set('yearEnd',data.yearEnd||'');
+ checkHTML(faithTasks,'faithChecks','faithChecks');checkHTML(wellnessTasks,'wellnessChecks','wellnessChecks');checkHTML(familyTasks,'familyChecks','familyChecks');checkHTML(homeTasks,'homeChecks','homeChecks');
  loadDaily();
 }
 
