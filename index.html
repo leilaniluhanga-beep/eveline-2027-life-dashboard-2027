@@ -156,9 +156,12 @@ const defaults={weights:[],envelopes:[],stock:[],goals:[],wss:[],wssItems:[],jou
 let data=structuredClone(defaults);
 const SUPABASE_URL='https://yapodokjmsqevporftuq.supabase.co';const SUPABASE_KEY='sb_publishable_kGKoAFK-gm5bjFVLZdVooA_COrd3YBx';const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);let currentUser=null,syncQueue=Promise.resolve();
 function accountKey(userId){return KEY+'_account_'+String(userId)}
+function accountMetaKey(userId){return accountKey(userId)+'_sync'}
+function readAccountMeta(userId){try{return JSON.parse(localStorage.getItem(accountMetaKey(userId))||'{}')}catch(e){return {}}}
+function writeAccountMeta(userId,meta){try{localStorage.setItem(accountMetaKey(userId),JSON.stringify(meta))}catch(e){console.error('Could not save sync status:',e)}}
 function loadData(key=KEY){try{const parsed=JSON.parse(localStorage.getItem(key)||'{}');return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?{...structuredClone(defaults),...parsed}:structuredClone(defaults)}catch(e){return structuredClone(defaults)}}
-function persist(){const key=currentUser?accountKey(currentUser.id):KEY;try{localStorage.setItem(key,JSON.stringify(data))}catch(e){console.error('Local save failed:',e);toast('Could not save on this device — check available storage');return}refresh();toast(currentUser?'Saved on this device':'Saved locally');if(currentUser){syncQueue=syncQueue.then(syncCloud).catch(e=>{console.error(e);toast('Cloud sync failed — this device copy is safe')})}}
-async function syncCloud(){if(!currentUser)return;const payload={user_id:currentUser.id,section:'dashboard',record_type:'app_state',title:'Eveline 2027 Life Dashboard',data:{state:data},record_date:today(),updated_at:new Date().toISOString()};const {data:found,error:readErr}=await sb.from('life_records').select('id').eq('user_id',currentUser.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();if(readErr)throw readErr;const q=found?.id?sb.from('life_records').update(payload).eq('id',found.id):sb.from('life_records').insert(payload);const {error}=await q;if(error)throw error}
+function persist(){const key=currentUser?accountKey(currentUser.id):KEY;try{localStorage.setItem(key,JSON.stringify(data));if(currentUser)writeAccountMeta(currentUser.id,{...readAccountMeta(currentUser.id),pending:true,updatedAt:new Date().toISOString()})}catch(e){console.error('Local save failed:',e);toast('Could not save on this device — check available storage');return}refresh();toast(currentUser?'Saved on this device':'Saved locally');if(currentUser){syncQueue=syncQueue.then(syncCloud).catch(e=>{console.error(e);toast('Cloud sync failed — this device copy is safe')})}}
+async function syncCloud(){if(!currentUser)return;const userId=currentUser.id;const payload={user_id:userId,section:'dashboard',record_type:'app_state',title:'Eveline 2027 Life Dashboard',data:{state:data},record_date:today(),updated_at:new Date().toISOString()};const {data:found,error:readErr}=await sb.from('life_records').select('id').eq('user_id',userId).eq('section','dashboard').eq('record_type','app_state').maybeSingle();if(readErr)throw readErr;const q=found?.id?sb.from('life_records').update(payload).eq('id',found.id):sb.from('life_records').insert(payload);const {error}=await q;if(error)throw error;if(currentUser?.id===userId)writeAccountMeta(userId,{pending:false,syncedAt:new Date().toISOString()})}
 async function signOut(){try{await syncQueue;await syncCloud()}catch(e){console.error('Final cloud sync before sign-out failed:',e);toast('Cloud sync is not complete. Your device copy is kept.')}await sb.auth.signOut();currentUser=null;data=structuredClone(defaults);document.getElementById('authGate').style.display='grid';document.querySelector('.app').style.display='none';document.querySelector('.mobilebar').style.display='none'}
 let appOpening=false;
 async function authenticate(){
@@ -190,12 +193,15 @@ async function enterApp(u){
  try{
   const {data:row,error:readError}=await sb.from('life_records').select('data').eq('user_id',u.id).eq('section','dashboard').eq('record_type','app_state').maybeSingle();
   if(readError)throw readError;
-  if(row?.data?.state&&typeof row.data.state==='object'){data={...structuredClone(defaults),...row.data.state};}
-  else{data=loadData(accountKey(u.id));}
+  const localState=loadData(accountKey(u.id)),localMeta=readAccountMeta(u.id);
+  if(localMeta.pending){data=localState;}
+  else if(row?.data?.state&&typeof row.data.state==='object'){data={...structuredClone(defaults),...row.data.state};}
+  else{data=localState;}
   localStorage.setItem(accountKey(u.id),JSON.stringify(data));
   refresh();
   hydrateDashboardFields();
   gate.style.display='none';app.style.display='grid';mobile.style.display='flex';
+  if(localMeta.pending||!row?.data?.state){syncQueue=syncQueue.then(syncCloud).catch(syncError=>{console.error('Pending cloud sync failed:',syncError);toast('Your latest changes remain saved on this device')});}
   try{await loadVisionBoards();}catch(loadError){console.error('Vision boards could not load:',loadError);toast('Dashboard opened; vision boards could not be refreshed');}
  }catch(err){
   console.error('Dashboard opening failed:',err);currentUser=null;
